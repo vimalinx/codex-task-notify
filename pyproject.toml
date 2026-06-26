@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-task-notify"
+version = "0.1.0"
+description = "Desktop completion notifications for Codex CLI on Linux/Hyprland"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Vimalinx" }]
+dependencies = []
+
+[project.scripts]
+codex-task-notify = "codex_task_notify.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
