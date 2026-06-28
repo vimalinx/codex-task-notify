@@ -130,6 +130,59 @@ def ancestor_pids(start_pid: int, limit: int = 32) -> list[int]:
     return pids
 
 
+def read_process_cwd(pid: int) -> str:
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        return ""
+
+
+def read_process_cmdline(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return ""
+    return raw.replace(b"\0", b" ").decode("utf-8", "replace")
+
+
+def normalize_path(path: str) -> str:
+    if not path:
+        return ""
+    return os.path.realpath(os.path.expanduser(path)).rstrip(os.sep) or os.sep
+
+
+def codex_processes_for_cwd(cwd: str) -> list[int]:
+    target = normalize_path(cwd)
+    if not target:
+        return []
+
+    matches: list[int] = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        pid = int(proc.name)
+        if normalize_path(read_process_cwd(pid)) != target:
+            continue
+        cmdline = read_process_cmdline(pid).lower()
+        if "codex" not in cmdline:
+            continue
+        matches.append(pid)
+    return matches
+
+
+def ancestor_chain_matches_cwd(pids: list[int], cwd: str) -> bool:
+    target = normalize_path(cwd)
+    if not target:
+        return False
+    for pid in pids:
+        cmdline = read_process_cmdline(pid).lower()
+        if "codex" not in cmdline:
+            continue
+        if normalize_path(read_process_cwd(pid)) == target:
+            return True
+    return False
+
+
 def format_workspace(workspace: Any) -> str:
     if not isinstance(workspace, dict):
         return ""
@@ -150,9 +203,7 @@ def window_label(client: dict[str, Any]) -> str:
     return class_name or truncate_middle(title, 80)
 
 
-def detect_hyprland_workspace() -> WorkspaceInfo | None:
-    clients = run_json(["hyprctl", "clients", "-j"])
-    pids = set(ancestor_pids(os.getpid()))
+def workspace_from_ancestor_pids(clients: list[Any], pids: set[int], source: str) -> WorkspaceInfo | None:
     if isinstance(clients, list):
         for client in clients:
             if not isinstance(client, dict):
@@ -164,21 +215,35 @@ def detect_hyprland_workspace() -> WorkspaceInfo | None:
             if label:
                 return WorkspaceInfo(
                     label=label,
-                    source="terminal",
+                    source=source,
                     window=window_label(client),
                 )
+    return None
 
-    active = run_json(["hyprctl", "activeworkspace", "-j"])
-    label = format_workspace(active)
-    if label:
-        return WorkspaceInfo(label=label, source="active")
+
+def detect_hyprland_workspace(cwd: str) -> WorkspaceInfo | None:
+    clients = run_json(["hyprctl", "clients", "-j"])
+    if not isinstance(clients, list):
+        return None
+
+    own_ancestors = ancestor_pids(os.getpid())
+    if ancestor_chain_matches_cwd(own_ancestors, cwd):
+        direct = workspace_from_ancestor_pids(clients, set(own_ancestors), "terminal")
+        if direct:
+            return direct
+
+    for pid in codex_processes_for_cwd(cwd):
+        inferred = workspace_from_ancestor_pids(clients, set(ancestor_pids(pid)), "cwd-process")
+        if inferred:
+            return inferred
+
     return None
 
 
 def build_notification(payload: dict[str, Any]) -> tuple[str, str]:
     cwd = safe_text(payload.get("cwd")).strip() or os.getcwd()
     name = project_name(cwd)
-    workspace = detect_hyprland_workspace()
+    workspace = detect_hyprland_workspace(cwd)
 
     title = f"Codex 任务完成 - {name}"
     lines = [
@@ -186,14 +251,14 @@ def build_notification(payload: dict[str, Any]) -> tuple[str, str]:
         f"路径: {truncate_middle(cwd)}",
     ]
     if workspace:
-        if workspace.source == "terminal":
+        if workspace.source in {"terminal", "cwd-process"}:
             lines.append(f"工作区: {workspace.label}")
             if workspace.window:
                 lines.append(f"窗口: {workspace.window}")
         else:
             lines.append(f"当前工作区: {workspace.label}")
     else:
-        lines.append("工作区: 未检测到")
+        lines.append("工作区: 未匹配到 Codex 终端")
     lines.append("回到终端查看结果。")
     return title, "\n".join(lines)
 

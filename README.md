@@ -15,7 +15,9 @@ It receives the Codex notification JSON payload as the final argument, filters t
 - Shows the Codex project name and working directory.
 - Shows the Hyprland workspace when available.
 - Attempts to match the Codex terminal window by walking the notify process ancestry and comparing it to `hyprctl clients -j`.
-- Falls back to `hyprctl activeworkspace -j` when no terminal window can be matched.
+- Verifies that the matched Codex process cwd agrees with the notification payload cwd, so an old or mismatched payload is not attached to the currently focused desktop.
+- If the direct process ancestry cannot be matched, scans running Codex processes with the same cwd and maps their terminal window.
+- Does not fall back to the active workspace by default, because that can falsely report the browser or chat workspace as the completed task workspace.
 - Does not include assistant output in the desktop notification.
 - Exits with code `0` on notification failures so the hook never blocks Codex.
 
